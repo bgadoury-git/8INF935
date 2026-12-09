@@ -24,6 +24,9 @@ class RigidBody {
     private boolean m_angularDrifted = false;
     private IntegrationMode m_lastAngularMode = null;
 
+    // Cached local-space convex hull for broad/narrow-phase collision detection
+    private ConvexHull m_collisionHull = null;
+
     public RigidBody() {
         this.RotationQuaternion = new Quaternion();
         this.gravityCenter = new GravityCenter(new Point3D(), new Vector3D());
@@ -182,6 +185,18 @@ class RigidBody {
     // Recompute the tensor from the current mass distribution (shape changed, etc.)
     void refreshInertia() {
         setInertiaTensor(computeInertiaTensor());
+        invalidateCollisionHull();
+    }
+
+    void invalidateCollisionHull() {
+        m_collisionHull = null;
+    }
+
+    ConvexHull getCollisionHull() {
+        if (m_collisionHull == null) {
+            m_collisionHull = buildConvexHullForBody(this);
+        }
+        return m_collisionHull;
     }
 
     void setInertiaTensor(Matrix3 inertiaLocal) {
@@ -399,6 +414,16 @@ class RigidBody {
     Vector3D getTorqueAccumulator() { return copy(m_torqueAccum); }
     Vector3D getLastAcceleration() { return gravityCenter.getLastAcceleration(); }
     Vector3D getLastAngularAcceleration() { return copy(m_lastAngularAcceleration); }
+
+    Material getMaterial() { return gravityCenter.getMaterial(); }
+    void setMaterial(Material m) { gravityCenter.setMaterial(m); }
+
+    // Translate position without altering velocity or VelocityVerlet history
+    void moveSilently(Vector3D offset) {
+        if (!hasFiniteMass()) return;
+        gravityCenter.moveSilently(offset);
+        updateTransformMatrix();
+    }
 
     // ---------- helpers ----------
     private Vector3D copy(Vector3D v) { return new Vector3D(v.getX(), v.getY(), v.getZ()); }

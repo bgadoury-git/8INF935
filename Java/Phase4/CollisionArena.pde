@@ -5,27 +5,30 @@
 // ==========================================
 
 // ---------- Parameters ----------
-final int   ARENA_START_CUBES      = 16;       // boxes when the scene starts
+final int   ARENA_START_CUBES      = 16;       // bodies when the scene starts
 final int   ARENA_BURST_CUBES      = 8;        // how many [N] adds
 final int   ARENA_MAX_CUBES        = 60;       // above this the oldest is removed
-final float ARENA_LAUNCH_SPEED     = 450.0f;   // launch speed of a clicked box
-final float ARENA_RANDOM_SPEED     = 220.0f;   // max speed of random boxes
+final float ARENA_LAUNCH_SPEED     = 450.0f;   // launch speed of a clicked body
+final float ARENA_RANDOM_SPEED     = 220.0f;   // max speed of random bodies
 final float ARENA_GRAVITY          = 180.0f;   // same as the phase 3 game
-final float ARENA_TEMP_RESTITUTION = 0.9f;     // restitution of the temporary wall bounce
 
 // ---------- state ----------
-ArrayList<RigidBody> arenaBodies   = new ArrayList<RigidBody>();
-ForceRegistry        arenaRegistry = new ForceRegistry();
-SwitchableGravity    arenaGravity  = new SwitchableGravity(new Vector3D(0, ARENA_GRAVITY, 0));
-BroadPhase           broadPhase    = new BroadPhase();
+ArrayList<RigidBody> arenaBodies       = new ArrayList<RigidBody>();
+ForceRegistry        arenaRegistry     = new ForceRegistry();
+SwitchableGravity    arenaGravity      = new SwitchableGravity(new Vector3D(0, ARENA_GRAVITY, 0));
+BroadPhase           broadPhase        = new BroadPhase();
+CollisionDetector    collisionDetector = new CollisionDetector();
+ContactResolver      contactResolver   = new ContactResolver();
+CollisionData        lastCollisionData = new CollisionData();
 
-float   arenaAccum          = 0.0f;
-long    arenaLastNs         = 0;
-boolean arenaPaused         = false;
-boolean arenaShowTree       = true;    // show the k-d tree
-boolean arenaShowSpheres    = true;    // show bounding spheres and pair lines
-boolean arenaTempWallBounce = true;    // temporary wall bounce
-String  arenaInfo           = "Left click to launch a box.";
+float   arenaAccum       = 0.0f;
+long    arenaLastNs      = 0;
+boolean arenaPaused      = false;
+boolean arenaShowTree    = true;    // show the k-d tree
+boolean arenaShowSpheres = true;    // show bounding spheres and pair lines
+boolean arenaShowHulls   = true;    // show convex hulls and contact points
+boolean arenaMixedShapes = true;    // spawn GraphBody/TriangleBody/cylenderBody + SquareBody
+String  arenaInfo        = "Left click to launch a shape.";
 
 // free camera
 float arenaCamX, arenaCamY, arenaCamZ;
@@ -81,11 +84,12 @@ void initArena() {
     broadPhase.addPlane(new Vector3D(0,  0, 1), new Point3D(0, 0, -hd),    "back wall");
     broadPhase.addPlane(new Vector3D(0,  0, -1), new Point3D(0, 0, hd),    "front wall");
 
-    for (int i = 0; i < ARENA_START_CUBES; i++) spawnRandomArenaCube();
+    for (int i = 0; i < ARENA_START_CUBES; i++) spawnRandomArenaBody();
 
+    lastCollisionData.clear();
     arenaSetupCamera();
     broadPhase.update();   // So the first frame already has a tree to draw
-    arenaInfo   = "Left click to launch a box.";
+    arenaInfo   = "Left click to launch a shape.";
     arenaLastNs = System.nanoTime();
 }
 
@@ -117,42 +121,73 @@ Vector3D arenaRandomUnitVector() {
     return v.normalized();
 }
 
-SquareBody makeArenaCube(Point3D pos, Vector3D vel) {
-    float size = random(25, 55);
+RigidBody makeArenaBody(Point3D pos, Vector3D vel) {
     Quaternion q = new Quaternion(arenaRandomUnitVector(), random(TWO_PI));
-    SquareBody box = new SquareBody(pos, q, 10.0f, size);
-    box.setLinearDamping(1.0f);    // Damping factor 1^dt = 1: no speed loss
-    box.setAngularDamping(0.9f);   // Spin slowly decays
-    box.setVelocity(vel);
-    box.setAngularVelocity(arenaRandomUnitVector().mult(random(0.5f, 3.0f)));
-    return box;
+    RigidBody body;
+    int kind = arenaMixedShapes ? int(random(4)) : 0;
+
+    switch (kind) {
+        case 1: {
+            float r = random(24, 38);
+            body = new TriangleBody(pos, q, 10.0f,
+                0.0f, -r, 0.0f, -r, r * 0.8f, 0.0f, r, r * 0.8f, 0.0f,
+                2.5f, 1.0f, 1.0f);
+            break;
+        }
+        case 2: {
+            body = new cylenderBody(pos, q, 12.0f, random(16, 26), random(36, 62), 1.0f, 3.0f, 1.5f);
+            break;
+        }
+        case 3: {
+            GraphShapePattern[] pats = GraphShapePattern.values();
+            GraphShapePattern pat = pats[int(random(pats.length))];
+            int nodes = int(random(10, 20));
+            Vector3D skew = new Vector3D(random(-0.8f, 0.8f), random(-0.8f, 0.8f), random(-0.8f, 0.8f));
+            GraphBody gb = new GraphBody(pos, q, 15.0f, nodes, pat, random(24, 36), 0.15f, skew);
+            gb.nodeHitRadius = 8.0f;
+            body = gb;
+            break;
+        }
+        case 0:
+        default: {
+            float size = random(25, 55);
+            body = new SquareBody(pos, q, 10.0f, size);
+            break;
+        }
+    }
+
+    body.setLinearDamping(1.0f);    // Damping factor 1^dt = 1: no speed loss
+    body.setAngularDamping(0.95f);  // Spin slowly decays
+    body.setVelocity(vel);
+    body.setAngularVelocity(arenaRandomUnitVector().mult(random(0.5f, 2.5f)));
+    return body;
 }
 
-void addArenaCube(SquareBody box) {
-    if (arenaBodies.size() >= ARENA_MAX_CUBES) removeArenaCube(arenaBodies.get(0));
-    arenaBodies.add(box);
-    arenaRegistry.add(box, arenaGravity);
-    broadPhase.addBody(box, null);   // Null: pass the Box primitive once it exists
+void addArenaBody(RigidBody body) {
+    if (arenaBodies.size() >= ARENA_MAX_CUBES) removeArenaBody(arenaBodies.get(0));
+    arenaBodies.add(body);
+    arenaRegistry.add(body, arenaGravity);
+    broadPhase.addBody(body);   // Attaches body.getCollisionHull() as primitive
 }
 
-void removeArenaCube(RigidBody body) {
+void removeArenaBody(RigidBody body) {
     arenaBodies.remove(body);
     arenaRegistry.removeBody(body);
     broadPhase.removeBody(body);
 }
 
-void spawnRandomArenaCube() {
+void spawnRandomArenaBody() {
     float cx = arenaCX(), hw = getArenaHalfWidth(), hd = getArenaHalfDepth();
     float m = 70.0f;   // Keep away from the walls
     Point3D pos = new Point3D(random(cx - hw + m, cx + hw - m),
                               random(getCeilingY() + m, getGroundY() - m),
                               random(-hd + m, hd - m));
     Vector3D vel = arenaRandomUnitVector().mult(random(0.4f, 1.0f) * ARENA_RANDOM_SPEED);
-    addArenaCube(makeArenaCube(pos, vel));
+    addArenaBody(makeArenaBody(pos, vel));
 }
 
-// Launch a box from the camera toward the mouse (same ray math as the phase 3 gameShootRay)
-void launchArenaCube(float mx, float my) {
+// Launch a body from the camera toward the mouse (same ray math as the phase 3 gameShootRay)
+void launchArenaBody(float mx, float my) {
     Vector3D forward = arenaForward();
     Vector3D right   = forward.cross(new Vector3D(0, 1, 0)).normalized();
     Vector3D camUp   = right.cross(forward).normalized();
@@ -164,19 +199,20 @@ void launchArenaCube(float mx, float my) {
     Vector3D dir = forward.add(right.mult(ndcX * halfW)).add(camUp.mult(ndcY * halfH)).normalized();
 
     Point3D start = new Point3D(arenaCamX, arenaCamY, arenaCamZ).add(dir.mult(60.0f));
-    addArenaCube(makeArenaCube(start, dir.mult(ARENA_LAUNCH_SPEED)));
-    broadPhase.update();   // The new box shows up even while paused
-    arenaInfo = "Launched box #" + arenaBodies.size();
+    RigidBody spawned = makeArenaBody(start, dir.mult(ARENA_LAUNCH_SPEED));
+    addArenaBody(spawned);
+    broadPhase.update();   // The new body shows up even while paused
+    arenaInfo = "Launched " + spawned.getClass().getSimpleName() + " (#" + arenaBodies.size() + ")";
 }
 
-// Remove boxes that flew too far away (when the temporary wall bounce is off)
-void removeEscapedArenaCubes() {
+// Remove bodies that flew too far away
+void removeEscapedArenaBodies() {
     float cx = arenaCX(), cy = arenaCY();
     float limit = 4.0f * max(getArenaHalfWidth(), max(getArenaHalfDepth(), arenaHalfH()));
     for (int i = arenaBodies.size() - 1; i >= 0; i--) {
         Point3D p = arenaBodies.get(i).getPosition();
         if (abs(p.getX() - cx) > limit || abs(p.getY() - cy) > limit || abs(p.getZ()) > limit) {
-            removeArenaCube(arenaBodies.get(i));
+            removeArenaBody(arenaBodies.get(i));
         }
     }
 }
@@ -185,45 +221,17 @@ void removeEscapedArenaCubes() {
 // One physics step (fixed timestep)
 // ==========================================
 void arenaPhysicsStep(float dt) {
-    // Integrate: every box moves
+    // Integrate: every body moves
     integrateStep(arenaBodies, arenaRegistry, dt, IntegrationMode.VelocityVerlet);
 
     // Broad phase: k-d tree + bounding spheres
     broadPhase.update();
 
-    // Narrow phase: read broadPhase.getPotentialContacts() and getPlaneContacts(), produce Contact / CollisionData
-    // Resolution: apply an impulse for each Contact (chapter 6)
-    //   e.g.  CollisionData data = narrowPhase(broadPhase);  resolveContacts(data, dt);
-    // once that is plugged in, delete the temporary line below
-    if (arenaTempWallBounce) arenaTempResolvePlanes();
+    // Narrow phase (asymmetric convex-hull SAT + plane projection) & impulse resolution
+    lastCollisionData = collisionDetector.narrowPhase(broadPhase);
+    contactResolver.resolveContacts(lastCollisionData);
 
-    removeEscapedArenaCubes();
-}
-
-// ==========================================
-// TEMPORARY: keeps boxes inside the arena until the box–plane narrow phase exists
-// ------------------------------------------
-// Uses the bounding sphere itself as the collider (not exact: boxes bounce a little before the wall).
-// Boxes do NOT react to each other: they pass through, and the broad phase only flags them.
-// ==========================================
-void arenaTempResolvePlanes() {
-    for (PotentialPlaneContact pc : broadPhase.getPlaneContacts()) {
-        BoundingSphere s = broadPhase.getSphere(pc.body);
-        if (s == null) continue;
-        Vector3D n   = pc.plane.normal;
-        float    pen = s.radius - s.signedDistanceToPlane(pc.plane);   // Penetration = r − t
-        if (pen <= 0.0f) continue;
-
-        // Push out along the normal
-        Point3D p = pc.body.getPosition();
-        pc.body.setPosition(new Point3D(p.getX() + n.getX() * pen, p.getY() + n.getY() * pen, p.getZ() + n.getZ() * pen));
-
-        // Infinite-mass wall: j = −(1 + e) (v·n) m, only when moving toward the wall
-        float vn = pc.body.getVelocity().dot(n);
-        if (vn < 0.0f) {
-            pc.body.applyImpulse(n.mult(-(1.0f + ARENA_TEMP_RESTITUTION) * vn * pc.body.getMass()));
-        }
-    }
+    removeEscapedArenaBodies();
 }
 
 // ==========================================
@@ -258,8 +266,32 @@ void drawArena() {
     noLights();
     drawArenaFrame();
     broadPhase.drawDebug(arenaShowTree, arenaShowSpheres);   // Broad-phase visualization
+    if (arenaShowHulls) drawArenaHullsAndContacts();
 
     drawArenaHUD();
+}
+
+void drawArenaHullsAndContacts() {
+    for (RigidBody b : arenaBodies) {
+        b.getCollisionHull().drawWireframe(b.getRotationMatrix());
+    }
+    if (lastCollisionData == null) return;
+    for (Contact c : lastCollisionData.contacts) {
+        pushMatrix();
+        translate(c.point.getX(), c.point.getY(), c.point.getZ());
+        noStroke();
+        fill(255, 240, 60);
+        sphereDetail(6);
+        sphere(3.5f);
+        popMatrix();
+
+        stroke(255, 80, 80);
+        strokeWeight(2.0f);
+        line(c.point.getX(), c.point.getY(), c.point.getZ(),
+             c.point.getX() + c.normal.getX() * 22.0f,
+             c.point.getY() + c.normal.getY() * 22.0f,
+             c.point.getZ() + c.normal.getZ() * 22.0f);
+    }
 }
 
 // Arena: floor grid + 12 edges (no solid walls so the k-d tree stays visible)
@@ -328,23 +360,24 @@ void drawArenaHUD() {
     textAlign(LEFT, TOP);
     fill(255);
     textSize(19);
-    text("Collision Arena  —  broad phase: k-d tree + bounding spheres", 18, 10);
+    text("Collision Arena  —  broad phase: k-d tree | narrow phase: convex hulls + asymmetric SAT", 18, 10);
 
     fill(255, 220, 80);
     textSize(15);
-    text(broadPhase.getStatsString(), 18, 38);
+    int contactCount = (lastCollisionData != null) ? lastCollisionData.contacts.size() : 0;
+    text(broadPhase.getStatsString() + " | contacts " + contactCount, 18, 38);
 
     fill(140, 220, 255);
-    text("Boxes " + arenaBodies.size() + "/" + ARENA_MAX_CUBES
+    text("Bodies " + arenaBodies.size() + "/" + ARENA_MAX_CUBES
+       + "   |   Shapes: " + (arenaMixedShapes ? "Mixed" : "Boxes only")
        + "   |   Gravity " + (arenaGravity.enabled ? "ON" : "OFF")
-       + "   |   Temp wall bounce " + (arenaTempWallBounce ? "ON" : "OFF")
        + (arenaPaused ? "   |   PAUSED" : "")
        + "   |   " + arenaInfo, 18, 60);
 
     fill(170);
     textSize(14);
-    text("[Left Click] Launch box   [N] +" + ARENA_BURST_CUBES + " boxes   [C] Clear   [G] Gravity   [P] Pause   [T] Temp wall bounce", 18, 86);
-    text("[K] k-d tree   [B] Bounding spheres   [M] Median/Midpoint split   [V] Reset view", 18, 106);
+    text("[Left Click] Launch shape   [N] +" + ARENA_BURST_CUBES + " shapes   [C] Clear   [G] Gravity   [P] Pause   [O] Mixed/Boxes", 18, 86);
+    text("[K] k-d tree   [B] Bounding spheres   [H] Hulls & contacts   [M] Median/Midpoint split   [V] Reset view", 18, 106);
     text("[W/S] Move   [A/D] Strafe   [Space/Shift] Up/Down   [Right Drag] Look   [ESC] Menu", 18, 126);
 
     // Legend
@@ -377,7 +410,7 @@ float drawLegendItem(float x, float y, int c, String label) {
 // ==========================================
 void handleArenaClick() {
     if (btnArenaBack.isOver()) { goToMainMenu(); return; }
-    if (mouseButton == LEFT) launchArenaCube(mouseX, mouseY);
+    if (mouseButton == LEFT) launchArenaBody(mouseX, mouseY);
 }
 
 void handleArenaMouseDragged() {
@@ -399,26 +432,28 @@ void handleArenaKey() {
     if (keyCode == SHIFT) keyShift = true;
 
     if (k == 'n') {
-        for (int i = 0; i < ARENA_BURST_CUBES; i++) spawnRandomArenaCube();
+        for (int i = 0; i < ARENA_BURST_CUBES; i++) spawnRandomArenaBody();
         broadPhase.update();
-        arenaInfo = "Spawned " + ARENA_BURST_CUBES + " boxes";
+        arenaInfo = "Spawned " + ARENA_BURST_CUBES + " bodies";
     }
     if (k == 'c') {
-        while (!arenaBodies.isEmpty()) removeArenaCube(arenaBodies.get(0));
+        while (!arenaBodies.isEmpty()) removeArenaBody(arenaBodies.get(0));
+        lastCollisionData.clear();
         broadPhase.update();
-        arenaInfo = "Cleared all boxes";
+        arenaInfo = "Cleared all bodies";
     }
     if (k == 'g') {
         arenaGravity.enabled = !arenaGravity.enabled;
         arenaInfo = "Gravity " + (arenaGravity.enabled ? "ON" : "OFF");
     }
     if (k == 'p') arenaPaused = !arenaPaused;
-    if (k == 't') {
-        arenaTempWallBounce = !arenaTempWallBounce;
-        arenaInfo = "Temp wall bounce " + (arenaTempWallBounce ? "ON" : "OFF (boxes can escape)");
+    if (k == 'o') {
+        arenaMixedShapes = !arenaMixedShapes;
+        arenaInfo = "Shape mode: " + (arenaMixedShapes ? "Mixed (all RigidBody types)" : "Boxes only");
     }
     if (k == 'k') arenaShowTree    = !arenaShowTree;
     if (k == 'b') arenaShowSpheres = !arenaShowSpheres;
+    if (k == 'h') arenaShowHulls   = !arenaShowHulls;
     if (k == 'm') {
         broadPhase.tree.useMedianSplit = !broadPhase.tree.useMedianSplit;
         broadPhase.update();   // Rebuild right away with the new split rule

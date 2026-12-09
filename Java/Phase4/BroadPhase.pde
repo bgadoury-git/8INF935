@@ -28,7 +28,9 @@ class BroadPhaseEntry {
 
     // Recompute the bounding sphere from the body's current state
     void refresh() {
-        if (body instanceof SquareBody) {
+        if (primitive instanceof ConvexHull) {
+            sphere = ((ConvexHull) primitive).getWorldBoundingSphere();
+        } else if (body instanceof SquareBody) {
             SquareBody box = (SquareBody) body;
             Point3D c = box.getRotationMatrix().transform(box.geometricCenter);
             float r = 0.5f * (float) Math.sqrt(box.width * box.width + box.height * box.height + box.depth * box.depth);
@@ -66,7 +68,12 @@ class BroadPhase {
         hasWorldBounds = true;
     }
 
-    // Register a body; primitive is the Box (pass null if none)
+    // Register a body; auto-attaches its ConvexHull primitive
+    void addBody(RigidBody body) {
+        addBody(body, body.getCollisionHull(), 50.0f);
+    }
+
+    // Register a body; primitive is the ConvexHull (pass null if none)
     void addBody(RigidBody body, Object primitive) {
         addBody(body, primitive, 50.0f);
     }
