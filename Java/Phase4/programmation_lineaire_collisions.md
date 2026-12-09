@@ -693,8 +693,9 @@ Montrer comment les faces actives donnent une normale.
 2. démarrer avec 512 corps;
 3. observer les temps par sous-système;
 4. utiliser `[L]` pour changer de méthode;
-5. ouvrir `SAT vs LP Benchmark`;
-6. comparer `LP / SAT`.
+5. utiliser `[X]` pour comparer l'affichage détaillé et minimal sans changer la physique;
+6. ouvrir `SAT vs LP Benchmark`;
+7. comparer `LP / SAT`.
 
 ---
 

@@ -5,9 +5,9 @@
 // ==========================================
 
 // ---------- Parameters ----------
-final int   ARENA_START_CUBES      = 512;       // bodies when the scene starts
-final int   ARENA_BURST_CUBES      = 8;        // how many [N] adds
-final int   ARENA_MAX_CUBES        = 1024;       // above this the oldest is removed
+final int   ARENA_START_CUBES      = 256;       // bodies when the scene starts
+final int   ARENA_BURST_CUBES      = 32;        // how many [N] adds
+final int   ARENA_MAX_CUBES        = 4096;       // above this the oldest is removed
 final float ARENA_LAUNCH_SPEED     = 450.0f;   // launch speed of a clicked body
 final float ARENA_RANDOM_SPEED     = 220.0f;   // max speed of random bodies
 final float ARENA_GRAVITY          = 180.0f;   // same as the phase 3 game
@@ -20,6 +20,8 @@ BroadPhase           broadPhase        = new BroadPhase();
 CollisionDetector    collisionDetector = new CollisionDetector();
 ContactResolver      contactResolver   = new ContactResolver();
 CollisionData        lastCollisionData = new CollisionData();
+java.util.HashSet<RigidBody> arenaPairHighlight = new java.util.HashSet<RigidBody>();
+java.util.HashSet<RigidBody> arenaPlaneHighlight = new java.util.HashSet<RigidBody>();
 
 float   arenaAccum       = 0.0f;
 float   arenaFps         = 0.0f;
@@ -29,10 +31,11 @@ float   arenaNarrowMs    = 0.0f;
 float   arenaResolveMs   = 0.0f;
 long    arenaLastNs      = 0;
 boolean arenaPaused      = false;
-boolean arenaShowTree    = true;    // show the k-d tree
+boolean arenaShowTree    = true;   // show the k-d tree
 boolean arenaShowSpheres = true;    // show bounding spheres and pair lines
 boolean arenaShowHulls   = true;    // show convex hulls and contact points
 boolean arenaMixedShapes = true;    // spawn GraphBody/TriangleBody/cylenderBody + SquareBody
+boolean arenaMinimalDisplay = false; // one colored point per body; skips non-essential draw calls
 String  arenaInfo        = "Left click to launch a shape.";
 
 // free camera
@@ -283,15 +286,46 @@ void drawArena() {
            arenaCamX + f.getX() * 500.0f, arenaCamY + f.getY() * 500.0f, arenaCamZ + f.getZ() * 500.0f,
            0, 1, 0);
 
-    lights();
-    for (RigidBody b : arenaBodies) b.draw();
-
-    noLights();
+    if (arenaMinimalDisplay) {
+        drawArenaBodiesMinimal();
+        noLights();
+    } else {
+        lights();
+        for (RigidBody b : arenaBodies) b.draw();
+        noLights();
+    }
     drawArenaFrame();
-    broadPhase.drawDebug(arenaShowTree, arenaShowSpheres);   // Broad-phase visualization
-    if (arenaShowHulls) drawArenaHullsAndContacts();
+    if (arenaMinimalDisplay) {
+        if (arenaShowTree) broadPhase.drawDebug(true, false);
+    } else {
+        broadPhase.drawDebug(arenaShowTree, arenaShowSpheres);   // Broad-phase visualization
+        if (arenaShowHulls) drawArenaHullsAndContacts();
+    }
 
     drawArenaHUD();
+}
+
+void drawArenaBodiesMinimal() {
+    arenaPairHighlight.clear();
+    arenaPlaneHighlight.clear();
+    for (PotentialContact contact : broadPhase.getPotentialContacts()) {
+        arenaPairHighlight.add(contact.bodyA);
+        arenaPairHighlight.add(contact.bodyB);
+    }
+    for (PotentialPlaneContact contact : broadPhase.getPlaneContacts()) {
+        arenaPlaneHighlight.add(contact.body);
+    }
+
+    strokeWeight(5.0f);
+    beginShape(POINTS);
+    for (RigidBody body : arenaBodies) {
+        if (arenaPairHighlight.contains(body)) stroke(255, 40, 200);
+        else if (arenaPlaneHighlight.contains(body)) stroke(255, 170, 40);
+        else stroke(190, 255, 90);
+        Point3D p = body.getPosition();
+        vertex(p.getX(), p.getY(), p.getZ());
+    }
+    endShape();
 }
 
 void drawArenaHullsAndContacts() {
@@ -394,6 +428,7 @@ void drawArenaHUD() {
     fill(140, 220, 255);
     text("Bodies " + arenaBodies.size() + "/" + ARENA_MAX_CUBES
        + "   |   FPS " + nf(arenaFps, 1, 0)
+       + "   |   Display " + (arenaMinimalDisplay ? "MINIMAL" : "DETAILED")
        + "   |   CPU/step: integrate " + nf(arenaIntegrateMs, 1, 2)
        + " ms, broad " + nf(arenaBroadMs, 1, 2)
        + " ms, narrow " + nf(arenaNarrowMs, 1, 2)
@@ -406,7 +441,7 @@ void drawArenaHUD() {
     fill(170);
     textSize(14);
     text("[Left Click] Launch shape   [N] +" + ARENA_BURST_CUBES + " shapes   [C] Clear   [G] Gravity   [P] Pause   [O] Mixed/Boxes", 18, 86);
-    text("[K] k-d tree   [B] Bounding spheres   [H] Hulls & contacts   [L] SAT/LP   [M] Split   [V] Reset view", 18, 106);
+    text("[K] Tree   [B] Spheres   [H] Hulls   [X] Minimal/Detailed   [L] SAT/LP   [M] Split   [V] Reset view", 18, 106);
     text("[W/S] Move   [A/D] Strafe   [Space/Shift] Up/Down   [Right Drag] Look   [ESC] Menu", 18, 126);
 
     // Legend
@@ -483,6 +518,10 @@ void handleArenaKey() {
     if (k == 'k') arenaShowTree    = !arenaShowTree;
     if (k == 'b') arenaShowSpheres = !arenaShowSpheres;
     if (k == 'h') arenaShowHulls   = !arenaShowHulls;
+    if (k == 'x') {
+        arenaMinimalDisplay = !arenaMinimalDisplay;
+        arenaInfo = "Display: " + (arenaMinimalDisplay ? "minimal" : "detailed");
+    }
     if (k == 'l') {
         collisionDetector.method = (collisionDetector.method == CollisionMethod.SAT)
             ? CollisionMethod.LINEAR_PROGRAMMING

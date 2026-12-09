@@ -759,11 +759,14 @@ L'arène permet d'observer les différentes étapes :
 - `[O]` : passer des formes mixtes aux boîtes uniquement;
 - `[G]` : activer ou désactiver la gravité;
 - `[P]` : mettre la simulation en pause;
+- `[X]` : basculer entre l'affichage minimal et l'affichage détaillé;
 - `[L]` : basculer entre SAT et programmation linéaire.
 
 Les points jaunes représentent les contacts. Les segments rouges indiquent les normales.
 
 Le bouton **SAT vs LP Benchmark** du menu principal ouvre deux mondes déterministes côte à côte. La scène affiche le temps moyen du narrow phase, les contacts moyens, le nombre de paires candidates et le rapport `LP / SAT`.
+
+Avec 512 corps, l'affichage minimal est activé par défaut. Il représente chaque corps par un point coloré selon son état de phase large : magenta pour une collision objet-objet possible, orange pour un contact de mur possible et jaune-vert sinon. Il saute les modèles détaillés, les indicateurs de centre de masse, les sphères, les enveloppes et les contacts. L'arbre k-d peut être ajouté indépendamment avec `[K]`. Les calculs physiques restent identiques.
 
 Pour une présentation, une bonne démonstration est :
 
