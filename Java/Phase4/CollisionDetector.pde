@@ -52,6 +52,13 @@ class CollisionData {
 
 class CollisionDetector {
     Material wallMaterial = Material.STEEL;
+    CollisionMethod method = CollisionMethod.SAT;
+
+    CollisionDetector() {}
+
+    CollisionDetector(CollisionMethod method) {
+        this.method = method;
+    }
 
     CollisionData narrowPhase(BroadPhase bp) {
         CollisionData data = new CollisionData();
@@ -66,7 +73,11 @@ class CollisionDetector {
             if (!cp.bodyA.hasFiniteMass() && !cp.bodyB.hasFiniteMass()) continue;
             ConvexHull hullA = extractHull(cp.bodyA, cp.primitiveA);
             ConvexHull hullB = extractHull(cp.bodyB, cp.primitiveB);
-            hullAndHull(cp.bodyA, hullA, cp.bodyB, hullB, data);
+            if (method == CollisionMethod.LINEAR_PROGRAMMING) {
+                hullAndHullLinearProgram(cp.bodyA, hullA, cp.bodyB, hullB, data);
+            } else {
+                hullAndHull(cp.bodyA, hullA, cp.bodyB, hullB, data);
+            }
         }
         return data;
     }
@@ -74,6 +85,22 @@ class CollisionDetector {
     private ConvexHull extractHull(RigidBody body, Object primitive) {
         if (primitive instanceof ConvexHull) return (ConvexHull) primitive;
         return body.getCollisionHull();
+    }
+
+    void hullAndHullLinearProgram(RigidBody bodyA, ConvexHull hullA,
+                                  RigidBody bodyB, ConvexHull hullB,
+                                  CollisionData data) {
+        if (hullA == null || hullB == null || hullA.vertices.isEmpty() || hullB.vertices.isEmpty()) return;
+
+        LpCollisionResult result = new ConvexHullLinearProgram().solve(
+            hullA, bodyA.getRotationMatrix(), hullB, bodyB.getRotationMatrix());
+        if (!result.collides) return;
+
+        MaterialInteraction material = PhysicsMaterials.get(bodyA.getMaterial(), bodyB.getMaterial());
+        data.addContact(new Contact(
+            bodyA, bodyB, result.point, result.normal, result.penetration,
+            material.restitution, material.kineticFriction
+        ));
     }
 
     // ------------------------------------------

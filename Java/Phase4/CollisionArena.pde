@@ -5,9 +5,9 @@
 // ==========================================
 
 // ---------- Parameters ----------
-final int   ARENA_START_CUBES      = 16;       // bodies when the scene starts
+final int   ARENA_START_CUBES      = 512;       // bodies when the scene starts
 final int   ARENA_BURST_CUBES      = 8;        // how many [N] adds
-final int   ARENA_MAX_CUBES        = 60;       // above this the oldest is removed
+final int   ARENA_MAX_CUBES        = 1024;       // above this the oldest is removed
 final float ARENA_LAUNCH_SPEED     = 450.0f;   // launch speed of a clicked body
 final float ARENA_RANDOM_SPEED     = 220.0f;   // max speed of random bodies
 final float ARENA_GRAVITY          = 180.0f;   // same as the phase 3 game
@@ -22,6 +22,11 @@ ContactResolver      contactResolver   = new ContactResolver();
 CollisionData        lastCollisionData = new CollisionData();
 
 float   arenaAccum       = 0.0f;
+float   arenaFps         = 0.0f;
+float   arenaIntegrateMs = 0.0f;
+float   arenaBroadMs     = 0.0f;
+float   arenaNarrowMs    = 0.0f;
+float   arenaResolveMs   = 0.0f;
 long    arenaLastNs      = 0;
 boolean arenaPaused      = false;
 boolean arenaShowTree    = true;    // show the k-d tree
@@ -68,6 +73,11 @@ void initArena() {
     arenaGravity.enabled = false;
     arenaPaused = false;
     arenaAccum  = 0.0f;
+    arenaFps    = 0.0f;
+    arenaIntegrateMs = 0.0f;
+    arenaBroadMs     = 0.0f;
+    arenaNarrowMs    = 0.0f;
+    arenaResolveMs   = 0.0f;
     keyW = false; keyA = false; keyS = false; keyD = false; keySpace = false; keyShift = false;
 
     float cx = arenaCX(), hw = getArenaHalfWidth(), hd = getArenaHalfDepth();
@@ -222,14 +232,22 @@ void removeEscapedArenaBodies() {
 // ==========================================
 void arenaPhysicsStep(float dt) {
     // Integrate: every body moves
+    long integrateStart = System.nanoTime();
     integrateStep(arenaBodies, arenaRegistry, dt, IntegrationMode.VelocityVerlet);
+    arenaIntegrateMs = lerp(arenaIntegrateMs, (System.nanoTime() - integrateStart) / 1.0e6f, 0.1f);
 
     // Broad phase: k-d tree + bounding spheres
+    long broadStart = System.nanoTime();
     broadPhase.update();
+    arenaBroadMs = lerp(arenaBroadMs, (System.nanoTime() - broadStart) / 1.0e6f, 0.1f);
 
     // Narrow phase (asymmetric convex-hull SAT + plane projection) & impulse resolution
+    long narrowStart = System.nanoTime();
     lastCollisionData = collisionDetector.narrowPhase(broadPhase);
+    arenaNarrowMs = lerp(arenaNarrowMs, (System.nanoTime() - narrowStart) / 1.0e6f, 0.1f);
+    long resolveStart = System.nanoTime();
     contactResolver.resolveContacts(lastCollisionData);
+    arenaResolveMs = lerp(arenaResolveMs, (System.nanoTime() - resolveStart) / 1.0e6f, 0.1f);
 
     removeEscapedArenaBodies();
 }
@@ -239,7 +257,12 @@ void arenaPhysicsStep(float dt) {
 // ==========================================
 void drawArena() {
     long  now       = System.nanoTime();
-    float frameTime = min((now - arenaLastNs) / 1.0e9f, PhysicsConstants.MAX_FRAME_TIME);
+    float rawFrameTime = (now - arenaLastNs) / 1.0e9f;
+    float frameTime = min(rawFrameTime, PhysicsConstants.MAX_FRAME_TIME);
+    if (rawFrameTime > 0.0f) {
+        float currentFps = 1.0f / rawFrameTime;
+        arenaFps = (arenaFps <= 0.0f) ? currentFps : lerp(arenaFps, currentFps, 0.1f);
+    }
     arenaLastNs = now;
 
     // Fixed-timestep physics (0..N steps per frame)
@@ -360,7 +383,8 @@ void drawArenaHUD() {
     textAlign(LEFT, TOP);
     fill(255);
     textSize(19);
-    text("Collision Arena  —  broad phase: k-d tree | narrow phase: convex hulls + asymmetric SAT", 18, 10);
+    String narrowMethod = (collisionDetector.method == CollisionMethod.SAT) ? "SAT" : "programmation linéaire";
+    text("Collision Arena  —  broad phase: k-d tree | narrow phase: " + narrowMethod, 18, 10);
 
     fill(255, 220, 80);
     textSize(15);
@@ -369,6 +393,11 @@ void drawArenaHUD() {
 
     fill(140, 220, 255);
     text("Bodies " + arenaBodies.size() + "/" + ARENA_MAX_CUBES
+       + "   |   FPS " + nf(arenaFps, 1, 0)
+       + "   |   CPU/step: integrate " + nf(arenaIntegrateMs, 1, 2)
+       + " ms, broad " + nf(arenaBroadMs, 1, 2)
+       + " ms, narrow " + nf(arenaNarrowMs, 1, 2)
+       + " ms, resolve " + nf(arenaResolveMs, 1, 2) + " ms"
        + "   |   Shapes: " + (arenaMixedShapes ? "Mixed" : "Boxes only")
        + "   |   Gravity " + (arenaGravity.enabled ? "ON" : "OFF")
        + (arenaPaused ? "   |   PAUSED" : "")
@@ -377,7 +406,7 @@ void drawArenaHUD() {
     fill(170);
     textSize(14);
     text("[Left Click] Launch shape   [N] +" + ARENA_BURST_CUBES + " shapes   [C] Clear   [G] Gravity   [P] Pause   [O] Mixed/Boxes", 18, 86);
-    text("[K] k-d tree   [B] Bounding spheres   [H] Hulls & contacts   [M] Median/Midpoint split   [V] Reset view", 18, 106);
+    text("[K] k-d tree   [B] Bounding spheres   [H] Hulls & contacts   [L] SAT/LP   [M] Split   [V] Reset view", 18, 106);
     text("[W/S] Move   [A/D] Strafe   [Space/Shift] Up/Down   [Right Drag] Look   [ESC] Menu", 18, 126);
 
     // Legend
@@ -454,6 +483,12 @@ void handleArenaKey() {
     if (k == 'k') arenaShowTree    = !arenaShowTree;
     if (k == 'b') arenaShowSpheres = !arenaShowSpheres;
     if (k == 'h') arenaShowHulls   = !arenaShowHulls;
+    if (k == 'l') {
+        collisionDetector.method = (collisionDetector.method == CollisionMethod.SAT)
+            ? CollisionMethod.LINEAR_PROGRAMMING
+            : CollisionMethod.SAT;
+        arenaInfo = "Collision method: " + collisionDetector.method;
+    }
     if (k == 'm') {
         broadPhase.tree.useMedianSplit = !broadPhase.tree.useMedianSplit;
         broadPhase.update();   // Rebuild right away with the new split rule

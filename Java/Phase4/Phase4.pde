@@ -6,7 +6,7 @@
 // ==========================================
 
 // ── Scene state machine ──────────────────────────────────────────────
-enum Scene { MAIN_MENU, MODEL_VIEWER, GAME, END_SCREEN, ARENA }
+enum Scene { MAIN_MENU, MODEL_VIEWER, GAME, END_SCREEN, ARENA, BENCHMARK }
 Scene currentScene = Scene.MAIN_MENU;
 
 // ── Model Viewer state ───────────────────────────────────────────────
@@ -76,11 +76,12 @@ class Button {
 }
 
 // ── Menu buttons (created in setup) ──────────────────────────────────
-Button btnModelViewer, btnArena, btnGame, btnQuit;   // Main menubtnArena
+Button btnModelViewer, btnArena, btnBenchmark, btnGame, btnQuit;
 Button btnEndReplay, btnEndMainMenu;            // End screen
 Button btnViewerBack;                           // Model Viewer HUD
 Button btnGameBack;                             // Game HUD
 Button btnArenaBack;                            // Arena HUD
+Button btnBenchmarkBack;                        // Benchmark HUD
 
 // ==========================================
 //  SETUP
@@ -107,8 +108,9 @@ void setup() {
     // Main menu
     btnModelViewer = new Button("Model Viewer", bX, 260, bW, bH, bBase,            bHover,            bText, 22);
     btnArena       = new Button("Collision Arena", bX, 300, bW, bH, color(150,90,20), color(210,130,40), bText, 22);
-    btnGame        = new Button("Spin Challenge (Phase 3)", bX, 340, bW, bH, color(40,120,60), color(60,170,80),  bText, 22);
-    btnQuit        = new Button("Quit",         bX, 420, bW, bH, color(160,40,40), color(210,60,60),  bText, 22);
+    btnBenchmark   = new Button("SAT vs LP Benchmark", bX, 340, bW, bH, color(90,60,150), color(130,90,190), bText, 22);
+    btnGame        = new Button("Spin Challenge (Phase 3)", bX, 380, bW, bH, color(40,120,60), color(60,170,80),  bText, 22);
+    btnQuit        = new Button("Quit", bX, 460, bW, bH, color(160,40,40), color(210,60,60), bText, 22);
 
     // End screen
     btnEndReplay   = new Button("Replay",            bX, 320, bW, bH, bBase,          bHover,          bText, 22);
@@ -118,6 +120,7 @@ void setup() {
     btnViewerBack  = new Button("< Main Menu", width - 190, 12, 175, 44, color(60,60,60), color(100,100,100), bText, 18);
     btnGameBack    = new Button("< Main Menu", width - 190, 12, 175, 44, color(60,60,60), color(100,100,100), bText, 18);
     btnArenaBack   = new Button("< Main Menu", width - 190, 12, 175, 44, color(60,60,60), color(100,100,100), bText, 18);
+    btnBenchmarkBack = new Button("< Main Menu", width - 190, 12, 175, 44, color(60,60,60), color(100,100,100), bText, 18);
 
     // Build Model Viewer scene
     initModelViewer();
@@ -138,6 +141,7 @@ void draw() {
         case GAME:         drawGame();        break;
         case END_SCREEN:   drawEndScreen();   break;
         case ARENA:        drawArena();       break;
+        case BENCHMARK:    drawCollisionBenchmark(); break;
     }
 }
 
@@ -151,6 +155,7 @@ void mousePressed() {
         case GAME:         handleGameClick();        break;
         case END_SCREEN:   handleEndScreenClick();   break;
         case ARENA:        handleArenaClick();       break;
+        case BENCHMARK:    handleCollisionBenchmarkClick(); break;
     }
 }
 
@@ -178,6 +183,9 @@ void keyPressed() {
     }
     if (currentScene == Scene.ARENA) {
         handleArenaKey();
+    }
+    if (currentScene == Scene.BENCHMARK) {
+        handleCollisionBenchmarkKey();
     }
     if (keyCode == ESC) {
         key = 0; // suppress Processing's default quit-on-ESC
@@ -216,6 +224,11 @@ void startArena() {
     currentScene = Scene.ARENA;
 }
 
+void startBenchmark() {
+    initCollisionBenchmark();
+    currentScene = Scene.BENCHMARK;
+}
+
 void startGame() {
     initGame();
     currentScene = Scene.GAME;
@@ -237,11 +250,12 @@ void drawMainMenu() {
     // Dynamically center scaled buttons
     float bW = 320, bH = 62;
     float bX = width * 0.5f - bW * 0.5f;
-    float startY = height * 0.42f;
+    float startY = height * 0.34f;
     btnModelViewer.setBounds(bX, startY, bW, bH);
     btnArena.setBounds(bX, startY + 82, bW, bH);
-    btnGame.setBounds(bX, startY + 164, bW, bH);
-    btnQuit.setBounds(bX, startY + 246, bW, bH);
+    btnBenchmark.setBounds(bX, startY + 164, bW, bH);
+    btnGame.setBounds(bX, startY + 246, bW, bH);
+    btnQuit.setBounds(bX, startY + 328, bW, bH);
 
     // Title
     fill(255);
@@ -261,6 +275,7 @@ void drawMainMenu() {
     // Buttons
     btnModelViewer.draw();
     btnArena.draw();
+    btnBenchmark.draw();
     btnGame.draw();
     btnQuit.draw();
 
@@ -276,6 +291,8 @@ void handleMainMenuClick() {
         startModelViewer();
     } else if (btnArena.isOver()) {
         startArena();
+    } else if (btnBenchmark.isOver()) {
+        startBenchmark();
     } else if (btnGame.isOver()) {
         startGame();
     } else if (btnQuit.isOver()) {

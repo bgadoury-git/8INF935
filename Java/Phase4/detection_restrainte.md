@@ -10,6 +10,8 @@ Ce document explique à la fois :
 
 Le document associé [`11 Détection De Collisions Restreinte.pdf`](./11%20De%CC%81tection%20De%20Collisions%20Restreinte.pdf) fournit les bases mathématiques. Le présent fichier les relie directement au code de `Java/Phase4`.
 
+La version par programmation linéaire possède aussi son propre guide détaillé : [`programmation_lineaire_collisions.md`](./programmation_lineaire_collisions.md).
+
 ## Plan du document
 
 1. idée générale;
@@ -17,7 +19,7 @@ Le document associé [`11 Détection De Collisions Restreinte.pdf`](./11%20De%CC
 3. rôle de la phase large;
 4. enveloppe convexe;
 5. collision avec un plan;
-6. théorème des axes séparateurs;
+6. SAT et alternative par programmation linéaire;
 7. génération des points de contact;
 8. résolution physique;
 9. déroulement d'une image;
@@ -60,7 +62,7 @@ Forces et intégration du mouvement
        paires candidates
                 v
        Enveloppes convexes
-       + tests SAT
+       + SAT ou programmation linéaire
        (phase restreinte)
                 |
             contacts
@@ -69,7 +71,12 @@ Forces et intégration du mouvement
        + correction de position
 ```
 
-La méthode principale implémentée est le **SAT**, ou *Separating Axis Theorem* : théorème des axes séparateurs.
+Le projet conserve deux méthodes comparables pour la phase restreinte :
+
+1. le **SAT**, ou *Separating Axis Theorem* : théorème des axes séparateurs;
+2. un programme linéaire résolu par un **simplexe en deux phases**.
+
+Les deux branches produisent des `Contact` compatibles avec le même solveur physique. Cela permet de comparer la détection, la réaction visible et le temps de calcul sans changer le reste du moteur.
 
 ---
 
@@ -206,7 +213,7 @@ Exemples :
 
 Pour un objet complexe comme `GraphBody`, le programme enveloppe ses nœuds dans une forme convexe. Les concavités internes ne sont donc pas conservées.
 
-Cette simplification est intentionnelle : le SAT fonctionne particulièrement bien sur des polyèdres convexes.
+Cette simplification est intentionnelle : le SAT comme la programmation linéaire géométrique travaillent naturellement sur des polyèdres convexes.
 
 ### 4.2 Forme conservée par une enveloppe
 
@@ -219,7 +226,7 @@ Une `ConvexHull` contient :
 - `uniqueEdgeDirs` : les directions distinctes des arêtes;
 - une sphère englobante.
 
-Les normales et directions sont dédupliquées au signe près. Par exemple, les directions \(+\vec x\) et \(-\vec x\) décrivent le même axe pour le SAT.
+Les normales et directions sont dédupliquées au signe près. Par exemple, les directions \(+\vec x\) et \(-\vec x\) décrivent le même axe pour le SAT. La branche LP réutilise directement les faces et leurs normales.
 
 ### 4.3 Construction d'une enveloppe 3D
 
@@ -235,7 +242,7 @@ Les étapes principales sont :
 4. conserver uniquement les plans qui portent la forme à l'extérieur;
 5. orienter leur normale vers l'extérieur;
 6. trier les points coplanaires autour du centre de la face;
-7. construire les sommets, arêtes et normales utilisés ensuite par le SAT.
+7. construire les sommets, arêtes et normales utilisés ensuite par la méthode choisie.
 
 Cette méthode est simple à expliquer et bien adaptée au nombre limité de points utilisé par le projet.
 
@@ -405,9 +412,71 @@ La normale est ensuite orientée de B vers A. Le corps A sera donc poussé dans 
 
 ---
 
+### 6.5 Alternative par programmation linéaire
+
+La branche LP est volontairement différente du SAT :
+
+- elle ne parcourt pas les axes de séparation;
+- elle ne calcule pas le chevauchement de tous les intervalles;
+- elle résout directement une question de faisabilité géométrique.
+
+#### Formulation
+
+Chaque face d'une enveloppe est un demi-espace :
+
+$$
+\vec n_i \cdot \vec x \le d_i
+$$
+
+Un point commun aux deux objets doit respecter simultanément toutes les faces de A et toutes les faces de B. Le programme ajoute une variable de marge \(r\) :
+
+$$
+\begin{aligned}
+\max\;& r \\
+\text{sous}&\ \vec n_i \cdot \vec p + r \le d_i
+\quad \text{pour chaque face de A et B}
+\end{aligned}
+$$
+
+Intuitivement, le système cherche la plus grosse boule qui entre dans l'intersection des deux corps.
+
+- le programme est **infaisable** : les objets sont séparés;
+- le programme est faisable et \(r > 0\) : leurs volumes se recouvrent;
+- \(r = 0\) : ils sont au contact sur une surface, une arête ou un point.
+
+Le point optimal \(p\) devient un témoin commun placé dans l'intersection. Les faces actives, c'est-à-dire celles qui touchent la boule optimale, servent à choisir une normale de collision vers `bodyA`.
+
+La profondeur de translation est ensuite calculée uniquement sur cette normale sélectionnée par le LP. Cette projection ne teste pas une liste d'axes : elle ne remplace donc pas le programme linéaire par un SAT.
+
+#### Pourquoi un simplexe en deux phases ?
+
+| Méthode | Avantage | Inconvénient avec ce projet | Décision |
+|---|---|---|---|
+| **Fourier-Motzkin** | Correspond directement aux idées du PDF | Le nombre d'inégalités peut croître très vite pendant l'élimination | Écarté |
+| **Points intérieurs** | Très bon pour de grands problèmes | Initialisation et calculs plus lourds qu'un petit modèle géométrique 3D | Écarté |
+| **Simplexe en deux phases** | Tableau compact et contraintes de la forme \(\le\) | Plusieurs pivots peuvent être nécessaires | **Choisi** |
+
+Le simplexe est la meilleure option pour les paramètres actuels :
+
+- la dimension du modèle est seulement \(x,y,z,r\);
+- le nombre de faces reste faible, même pour le cylindre à 16 côtés;
+- le solveur standard n'utilise que 7 variables non négatives après le découpage du point en coordonnées positives et négatives;
+- aucun état global ni une matrice de grande taille ne doit être conservé;
+- le résultat fournit directement le témoin \(p\) et les contraintes actives.
+
+La phase 1 cherche une solution faisable. La phase 2 maximise ensuite la marge \(r\).
+
+[`LinearProgramming.pde`](./LinearProgramming.pde) contient le solveur et la construction du programme.
+
+#### Limite de la branche LP
+
+Le SAT génère naturellement plusieurs contacts de face. Le LP résout d'abord un problème global et produit donc un seul témoin par paire. Il reste compatible avec `ContactResolver`, mais son manifold est moins détaillé.
+
+---
+
 ## 7. Du résultat booléen au point de contact
 
-Le SAT répond à la question :
+Le SAT ou le programme linéaire répond à la question :
 
 > « Les deux volumes se chevauchent-ils, et dans quelle direction ? »
 
@@ -570,7 +639,7 @@ La fonction [`arenaPhysicsStep`](./CollisionArena.pde) montre l'ordre de calcul 
 3. Reconstruire l'arbre k-d
 4. Produire les paires candidates
 5. Tester chaque objet avec les plans
-6. Tester chaque paire avec le SAT
+6. Tester chaque paire avec la méthode sélectionnée, SAT ou LP
 7. Construire les points de contact
 8. Appliquer les impulsions et le frottement
 9. Corriger les positions pénétrantes
@@ -597,10 +666,12 @@ Il sert notamment à dessiner les points de contact et les normales.
 | [`RigidBody.pde`](./RigidBody.pde) | Stocke le mouvement, la rotation, l'inertie et le cache d'enveloppe |
 | [`ConvexHull.pde`](./ConvexHull.pde) | Construit les enveloppes convexes et leurs données géométriques |
 | [`CollisionDetector.pde`](./CollisionDetector.pde) | Réalise les tests objet-plan et objet-objet, puis crée les contacts |
+| [`LinearProgramming.pde`](./LinearProgramming.pde) | Contient le simplexe en deux phases et la détection objet-objet sans SAT |
 | [`ContactResolver.pde`](./ContactResolver.pde) | Calcule les impulsions, la friction et la correction de position |
 | [`Materials.pde`](./Materials.pde) | Fournit la restitution et les coefficients de frottement |
 | [`CollisionArena.pde`](./CollisionArena.pde) | Assemble et visualise tout le système |
-| [`NarrowPhaseTests.pde`](./NarrowPhaseTests.pde) | Vérifie les enveloppes, le SAT, les plans et la résolution |
+| [`CollisionBenchmark.pde`](./CollisionBenchmark.pde) | Exécute côte à côte deux simulations SAT et LP |
+| [`NarrowPhaseTests.pde`](./NarrowPhaseTests.pde) | Vérifie les enveloppes, les deux méthodes, les plans et la résolution |
 
 ---
 
@@ -649,14 +720,15 @@ La boîte rebondit, ralentit son glissement et peut tourner en fonction du point
 
 ---
 
-## 12. Pourquoi certaines méthodes du PDF n'ont pas été choisies
+## 12. Comparaison des méthodes disponibles
 
 | Méthode | Avantage | Limite dans le projet | Décision |
 |---|---|---|---|
 | Distance point-plan | Simple et directe | Utile seulement pour les plans | Utilisée |
 | SAT symétrique pour boîtes | Rapide, au plus 15 axes | Ne gère pas les autres formes | Inclus automatiquement par la version générale |
-| SAT pour polyèdres convexes | Général et fournit profondeur + normale | Demande ensuite la génération des points de contact | Utilisée |
-| Programmation linéaire / Fourier-Motzkin | Peut démontrer une séparation | Fournit surtout une réponse oui/non et coûte plus cher | Non utilisée |
+| SAT pour polyèdres convexes | Rapide, fournit un manifold détaillé | Teste potentiellement de nombreux axes | Utilisée comme référence |
+| LP : boule inscrite maximale | Une seule formulation, témoin spatial clair, aucune liste d'axes SAT | Un seul contact global et solveur plus général | Implémentée pour comparaison |
+| Fourier-Motzkin | Élimine symboliquement des variables | Explosion possible du nombre d'inégalités | Non utilisée |
 
 Le SAT général est le meilleur compromis ici parce qu'il :
 
@@ -664,6 +736,16 @@ Le SAT général est le meilleur compromis ici parce qu'il :
 - fournit une profondeur de pénétration;
 - fournit une direction de correction;
 - peut être complété par le découpage de polygones pour obtenir les points de contact.
+
+La version LP n'est pas un SAT déguisé. Elle cherche directement un point commun \(p\) avec une marge maximale \(r\). L'absence de solution remplace l'axe séparateur; une solution remplace le résultat d'intersection.
+
+La scène `SAT vs LP Benchmark` compare deux phases restreintes complètes en conservant identiques :
+
+- les corps;
+- l'intégrateur;
+- la phase large;
+- les matériaux;
+- le solveur d'impulsions.
 
 ---
 
@@ -676,9 +758,12 @@ L'arène permet d'observer les différentes étapes :
 - `[H]` : afficher ou cacher les enveloppes et les points de contact;
 - `[O]` : passer des formes mixtes aux boîtes uniquement;
 - `[G]` : activer ou désactiver la gravité;
-- `[P]` : mettre la simulation en pause.
+- `[P]` : mettre la simulation en pause;
+- `[L]` : basculer entre SAT et programmation linéaire.
 
 Les points jaunes représentent les contacts. Les segments rouges indiquent les normales.
+
+Le bouton **SAT vs LP Benchmark** du menu principal ouvre deux mondes déterministes côte à côte. La scène affiche le temps moyen du narrow phase, les contacts moyens, le nombre de paires candidates et le rapport `LP / SAT`.
 
 Pour une présentation, une bonne démonstration est :
 
@@ -704,7 +789,9 @@ Pour une présentation, une bonne démonstration est :
 7. qu'une séparation est rejetée et qu'une pénétration est détectée;
 8. qu'une collision excentrée produit une vitesse angulaire;
 9. que la correction diminue la pénétration;
-10. qu'une simulation de formes mixtes reste finie après plusieurs pas physiques.
+10. qu'une simulation de formes mixtes reste finie après plusieurs pas physiques;
+11. que le programme linéaire sépare les boîtes éloignées et détecte les boîtes superposées;
+12. que les deux mondes du benchmark résolvent leurs contacts sans valeur infinie ou invalide.
 
 Ces tests couvrent les erreurs les plus probables :
 
@@ -727,6 +814,8 @@ Cette implémentation est suffisante pour le projet, mais elle repose sur des co
 - un maximum de quatre contacts est conservé pour une paire;
 - l'enveloppe est reconstruite seulement quand la géométrie change;
 - la construction par plans est volontairement simple et convient au petit nombre de points;
+- la branche LP produit un seul contact par paire, contrairement au manifold SAT;
+- les temps du benchmark incluent aussi les allocations, l'échauffement du JIT et les particularités de la machine;
 - la détection est discrète : une collision rapide peut être manquée entre deux images si un objet saute complètement à travers un mur ou un autre objet.
 
 La dernière limite est la raison pour laquelle les simulations rapides utilisent parfois une **détection continue**, qui cherche le premier instant d'impact entre deux positions. Ce mécanisme n'est pas utilisé ici.
@@ -767,6 +856,13 @@ La dernière limite est la raison pour laquelle les simulations rapides utilisen
 - Présenter les trois familles d'axes.
 - Expliquer le cas des 15 axes d'une boîte.
 
+### LP — 3 minutes
+
+- Présenter l'idée de la plus grande boule contenue dans l'intersection.
+- Montrer les contraintes \(\vec n_i\cdot\vec p+r\le d_i\).
+- Expliquer que le simplexe cherche un témoin sans énumérer les axes SAT.
+- Afficher la scène de benchmark.
+
 ### Contacts et réaction — 4 minutes
 
 - Faire la distinction entre « collision détectée » et « point de contact ».
@@ -799,6 +895,7 @@ La dernière limite est la raison pour laquelle les simulations rapides utilisen
 | **Projection** | Représentation d'un point ou d'une forme sur un axe |
 | **Restitution** | Quantité de rebond conservée après un choc |
 | **SAT** | Théorème permettant de séparer des formes convexes par une projection |
+| **Simplexe** | Algorithme qui optimise une fonction linéaire sous contraintes linéaires |
 | **Sphère englobante** | Sphère approximative utilisée pour rejeter rapidement les paires éloignées |
 
 ---
@@ -813,7 +910,7 @@ Objet graphique
     -> enveloppe convexe
     -> sphère englobante
     -> paires candidates
-    -> projection SAT
+    -> SAT ou programme linéaire
     -> normale + pénétration
     -> points de contact
     -> impulsions + rotation

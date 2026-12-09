@@ -13,7 +13,9 @@ class NarrowPhaseTests {
         testCylinderHullAndBounds();
         testHullPlaneContacts();
         testHullHullSATAndContacts();
+        testLinearProgrammingHullCollisions();
         testContactResolutionBounceAndSpin();
+        testBenchmarkWorldParity();
         testArenaSimulationStep();
         if (m_failures == 0) println("NarrowPhaseTests: All tests passed!");
         else println("NarrowPhaseTests: " + m_failures + " test(s) FAILED");
@@ -184,6 +186,70 @@ class NarrowPhaseTests {
         report(passed, "NarrowPhase (ContactResolver bounce & spin)");
     }
 
+    void testLinearProgrammingHullCollisions() {
+        boolean passed = true;
+        CollisionDetector lp = new CollisionDetector(CollisionMethod.LINEAR_PROGRAMMING);
+
+        SquareBody a = new SquareBody(new Point3D(0, 0, 0), new Quaternion(), 10.0f, 20);
+        SquareBody separated = new SquareBody(new Point3D(25, 0, 0), new Quaternion(), 10.0f, 20);
+        CollisionData noHit = new CollisionData();
+        lp.hullAndHullLinearProgram(a, a.getCollisionHull(),
+                                    separated, separated.getCollisionHull(), noHit);
+        passed &= expect(noHit.contacts.isEmpty(), "LP hull-hull: separated boxes have 0 contacts");
+
+        SquareBody overlapping = new SquareBody(new Point3D(16, 0, 0), new Quaternion(), 10.0f, 20);
+        CollisionData hit = new CollisionData();
+        lp.hullAndHullLinearProgram(a, a.getCollisionHull(),
+                                    overlapping, overlapping.getCollisionHull(), hit);
+        passed &= expect(hit.contacts.size() == 1, "LP hull-hull: overlap produces one LP witness");
+        if (!hit.contacts.isEmpty()) {
+            Contact contact = hit.contacts.get(0);
+            passed &= expect(near(contact.penetration, 4.0f), "LP hull-hull: box penetration == 4");
+            passed &= expect(near(contact.normal.getX(), -1.0f), "LP hull-hull: normal points B -> A (-X)");
+        }
+
+        Quaternion q = new Quaternion(new Vector3D(1, 2, 1).normalized(), 0.55f);
+        SquareBody rotated = new SquareBody(new Point3D(7, 4, 0), q, 10.0f, 20);
+        CollisionData rotatedHit = new CollisionData();
+        lp.hullAndHullLinearProgram(a, a.getCollisionHull(),
+                                    rotated, rotated.getCollisionHull(), rotatedHit);
+        passed &= expect(!rotatedHit.contacts.isEmpty(), "LP hull-hull: rotated boxes overlap");
+
+        GraphBody graph = new GraphBody(new Point3D(6, 1, 0), new Quaternion(), 10.0f,
+            14, GraphShapePattern.TREFOIL_KNOT, 20.0f, 0.1f, new Vector3D());
+        CollisionData graphHit = new CollisionData();
+        lp.hullAndHullLinearProgram(a, a.getCollisionHull(),
+                                    graph, graph.getCollisionHull(), graphHit);
+        passed &= expect(!graphHit.contacts.isEmpty(), "LP hull-hull: SquareBody vs GraphBody overlap");
+        report(passed, "NarrowPhase (Linear programming hull collisions)");
+    }
+
+    void testBenchmarkWorldParity() {
+        boolean passed = true;
+        CollisionBenchmarkWorld sat = new CollisionBenchmarkWorld(CollisionMethod.SAT);
+        CollisionBenchmarkWorld lp = new CollisionBenchmarkWorld(CollisionMethod.LINEAR_PROGRAMMING);
+        sat.reset(width * 0.25f);
+        lp.reset(width * 0.75f);
+
+        for (int step = 0; step < 120; step++) {
+            sat.step(PhysicsConstants.FIXED_TIMESTEP);
+            lp.step(PhysicsConstants.FIXED_TIMESTEP);
+        }
+
+        passed &= expect(sat.resolvedContacts > 0, "Benchmark SAT world resolves benchmark contacts");
+        passed &= expect(lp.resolvedContacts > 0, "Benchmark LP world resolves benchmark contacts");
+        for (RigidBody body : sat.bodies) {
+            passed &= expect(finiteBodyState(body), "Benchmark SAT world keeps finite body state");
+        }
+        for (RigidBody body : lp.bodies) {
+            passed &= expect(finiteBodyState(body), "Benchmark LP world keeps finite body state");
+        }
+        println("  SAT benchmark: " + nf(sat.averageMicroseconds(), 1, 2) + " us/step"
+              + " | LP benchmark: " + nf(lp.averageMicroseconds(), 1, 2) + " us/step"
+              + " | LP/SAT: " + nf(lp.averageMicroseconds() / max(1e-6f, sat.averageMicroseconds()), 1, 2) + "x");
+        report(passed, "NarrowPhase (SAT/LP benchmark worlds)");
+    }
+
     // End-to-end arena simulation with mixed shapes (SquareBody, TriangleBody, cylenderBody, GraphBody)
     void testArenaSimulationStep() {
         boolean passed = true;
@@ -200,6 +266,13 @@ class NarrowPhaseTests {
             passed &= expect(finite, "Arena sim: finite state for " + b.getClass().getSimpleName());
         }
         report(passed, "NarrowPhase (Arena mixed-shape simulation)");
+    }
+
+    boolean finiteBodyState(RigidBody body) {
+        Point3D p = body.getPosition();
+        return Float.isFinite(p.getX()) && Float.isFinite(p.getY()) && Float.isFinite(p.getZ())
+            && Float.isFinite(body.getVelocity().length())
+            && Float.isFinite(body.getAngularVelocity().length());
     }
 
     boolean near(float a, float b) { return Math.abs(a - b) < 1e-3f; }
