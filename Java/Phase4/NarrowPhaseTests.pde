@@ -1,5 +1,5 @@
 // ==========================================
-// NarrowPhaseTests: ConvexHull, Asymmetric SAT & ImpulseResolver tests
+// NarrowPhaseTests: ConvexHull, Asymmetric SAT & ContactResolver tests
 // ==========================================
 
 class NarrowPhaseTests {
@@ -169,7 +169,7 @@ class NarrowPhaseTests {
         bp.update();
 
         CollisionDetector det = new CollisionDetector();
-        ImpulseResolver res = new ImpulseResolver();
+        ContactResolver res = new ContactResolver();
         CollisionData data = det.narrowPhase(bp);
         passed &= expect(!data.contacts.isEmpty(), "Resolver: contact generated before resolution");
         res.resolveContacts(data);
@@ -183,7 +183,7 @@ class NarrowPhaseTests {
         for (Contact c : after.contacts) maxPen = Math.max(maxPen, c.penetration);
         passed &= expect(maxPen < 3.0f, "Resolver: penetration reduced after position correction (maxPen=" + maxPen + ")");
 
-        report(passed, "NarrowPhase (ImpulseResolver bounce & spin)");
+        report(passed, "NarrowPhase (ContactResolver bounce & spin)");
     }
 
     void testLinearProgrammingHullCollisions() {

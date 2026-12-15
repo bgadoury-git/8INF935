@@ -18,7 +18,7 @@ ForceRegistry        arenaRegistry     = new ForceRegistry();
 SwitchableGravity    arenaGravity      = new SwitchableGravity(new Vector3D(0, ARENA_GRAVITY, 0));
 BroadPhase           broadPhase        = new BroadPhase();
 CollisionDetector    collisionDetector = new CollisionDetector();
-ImpulseResolver      impulseResolver   = new ImpulseResolver();
+ContactResolver      contactResolver   = new ContactResolver();
 CollisionData        lastCollisionData = new CollisionData();
 java.util.HashSet<RigidBody> arenaPairHighlight = new java.util.HashSet<RigidBody>();
 java.util.HashSet<RigidBody> arenaPlaneHighlight = new java.util.HashSet<RigidBody>();
@@ -72,7 +72,6 @@ float arenaHalfH() { return 0.5f * (getGroundY() - getCeilingY()); }
 void initArena() {
     arenaBodies.clear();
     arenaRegistry.clear();
-    arenaImpacts.clear();
     broadPhase = new BroadPhase();
     arenaGravity.enabled = false;
     arenaPaused = false;
@@ -250,9 +249,8 @@ void arenaPhysicsStep(float dt) {
     lastCollisionData = collisionDetector.narrowPhase(broadPhase);
     arenaNarrowMs = lerp(arenaNarrowMs, (System.nanoTime() - narrowStart) / 1.0e6f, 0.1f);
     long resolveStart = System.nanoTime();
-    impulseResolver.resolveContacts(lastCollisionData);   // Impulses.pde
+    contactResolver.resolveContacts(lastCollisionData);
     arenaResolveMs = lerp(arenaResolveMs, (System.nanoTime() - resolveStart) / 1.0e6f, 0.1f);
-    recordArenaImpacts(dt);                               // ImpulseView.pde
 
     removeEscapedArenaBodies();
 }
@@ -301,10 +299,7 @@ void drawArena() {
         if (arenaShowTree) broadPhase.drawDebug(true, false);
     } else {
         broadPhase.drawDebug(arenaShowTree, arenaShowSpheres);   // Broad-phase visualization
-        if (arenaShowHulls) {
-            drawArenaHullsAndContacts();
-            drawArenaImpulses();   // ImpulseView.pde
-        }
+        if (arenaShowHulls) drawArenaHullsAndContacts();
     }
 
     drawArenaHUD();
@@ -347,7 +342,6 @@ void drawArenaHullsAndContacts() {
         sphere(3.5f);
         popMatrix();
 
-        // Red: contact normal (always the same length). The impulses are drawn by drawArenaImpulses()
         stroke(255, 80, 80);
         strokeWeight(2.0f);
         line(c.point.getX(), c.point.getY(), c.point.getZ(),
@@ -424,12 +418,7 @@ void drawArenaHUD() {
     fill(255);
     textSize(19);
     String narrowMethod = (collisionDetector.method == CollisionMethod.SAT) ? "SAT" : "programmation linéaire";
-    String title = "Collision Arena  —  broad phase: k-d tree | narrow phase: " + narrowMethod;
-    text(title, 18, 10);
-    float titleWidth = textWidth(title);
-    fill(60, 230, 255);
-    textSize(15);
-    text(impulseResolver.getStatsString(), 18 + titleWidth + 30, 13);
+    text("Collision Arena  —  broad phase: k-d tree | narrow phase: " + narrowMethod, 18, 10);
 
     fill(255, 220, 80);
     textSize(15);
@@ -463,7 +452,6 @@ void drawArenaHUD() {
     lx = drawLegendItem(lx, ly, color(255, 40, 200),  "may hit another box (+ line)");
     lx = drawLegendItem(lx, ly, color(255, 170, 40),  "may hit a wall");
     lx = drawLegendItem(lx, ly, color(190, 255, 90),  "clear");
-    lx = drawLegendItem(lx, ly, color(60, 230, 255),  "impulse j n");
 
     btnArenaBack.setBounds(width - 190, 14, 175, 44);
     btnArenaBack.draw();

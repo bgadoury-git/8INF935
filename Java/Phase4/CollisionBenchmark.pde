@@ -11,7 +11,7 @@ class CollisionBenchmarkWorld {
     ForceRegistry         forces = new ForceRegistry();
     BroadPhase            broad  = new BroadPhase();
     CollisionDetector     detector;
-    ImpulseResolver       resolver = new ImpulseResolver();
+    ContactResolver       resolver = new ContactResolver();
     CollisionData         contacts = new CollisionData();
 
     long   narrowPhaseNanoseconds = 0;
