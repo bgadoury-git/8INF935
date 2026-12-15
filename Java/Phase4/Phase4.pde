@@ -131,6 +131,7 @@ void setup() {
     new IntegratorTests().run();
     new BroadPhaseTests().run();   // broad-phase self-tests (printed to the console)
     new NarrowPhaseTests().run();  // convex-hull & narrow-phase self-tests
+    new ImpulseTests().run();      // impulse resolution self-tests (Impulses.pde)
     lastTimeNs = System.nanoTime();
 }
 
