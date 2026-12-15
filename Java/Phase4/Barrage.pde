@@ -8,7 +8,7 @@
 //   integrateStep (Phase 3 rigid bodies, rotation)
 //   -> BroadPhase (bounding spheres + k-d tree, a BSP tree with axis-aligned planes)
 //   -> CollisionDetector.narrowPhase (hull vs hull SAT/LP, box vs plane)
-//   -> ContactResolver (impulses, as in Phase 2)
+//   -> ImpulseResolver (sequential impulses, Impulses.pde)
 // The game logic only READS the contacts produced by the narrow phase:
 //   enemy/player body contact  -> interception (+ score)
 //   body/floor contact         -> landing (life lost if inside the base zone)
@@ -75,7 +75,7 @@ ForceRegistry            barrageRegistry = new ForceRegistry();
 SwitchableGravity        barrageGravity  = new SwitchableGravity(new Vector3D(0, BARRAGE_GRAVITY, 0));
 BroadPhase               barrageBroad    = new BroadPhase();
 CollisionDetector        barrageDetector = new CollisionDetector();
-ContactResolver          barrageResolver = new ContactResolver();
+ImpulseResolver          barrageResolver = new ImpulseResolver();
 CollisionData            barrageData     = new CollisionData();
 
 int     barrageScore, barrageLives, barrageWave, barrageCombo, barrageBestCombo;
